@@ -1,0 +1,223 @@
+modules:
+  rovo:agent:
+    - key: fieldfix-agent
+      name: FieldFix
+      description: Turns health-facility visit notes into tracked Jira actions and drafts district visit reports.
+      prompt: resource:agent-prompts;agent-prompt.txt
+      conversationStarters:
+        - Log the gaps from my visit notes
+        - Show overdue gaps in Sitapur
+        - Draft this month's district visit report
+        - Which facilities keep repeating the same gaps?
+      followUpPrompt: Suggest the next most useful action for the programme manager.
+      actions:
+        - log-facility-gap
+        - list-open-gaps
+        - add-gap-update
+        - publish-visit-report
+        - facility-history
+
+  action:
+    - key: log-facility-gap
+      name: Log facility gap
+      function: logFacilityGap
+      actionVerb: CREATE
+      description: |
+        Create one Jira issue for one gap found during a health facility visit.
+        Call once per gap, only after the user has confirmed the list of gaps.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: Key of the Jira project that tracks facility gaps, for example FF
+        district:
+          title: District
+          type: string
+          required: true
+          description: District name, for example Sitapur
+        facility:
+          title: Facility
+          type: string
+          required: true
+          description: Facility name, for example CHC Mahmudabad
+        gapSummary:
+          title: Gap summary
+          type: string
+          required: true
+          description: One-line description of the gap, under 120 characters
+        details:
+          title: Details
+          type: string
+          required: false
+          description: Extra context from the visit notes and the agreed corrective action
+        category:
+          title: Category
+          type: string
+          required: true
+          description: One of HR, Blood, Equipment, Drugs, Infrastructure, Data, Other
+        severity:
+          title: Severity
+          type: string
+          required: true
+          description: One of Critical, High, Medium, Low
+        owner:
+          title: Responsible person
+          type: string
+          required: false
+          description: Name or role of the person responsible, for example CMS or MOIC
+        dueDate:
+          title: Due date
+          type: string
+          required: false
+          description: Target date in YYYY-MM-DD format
+
+    - key: list-open-gaps
+      name: List open gaps
+      function: listOpenGaps
+      actionVerb: GET
+      description: |
+        List facility gaps from Jira, optionally filtered by district, limited to
+        overdue items, or including closed gaps. For visit reports always set
+        includeClosed to true so closed actions and repeat findings are visible.
+      inputs:
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: Optional. Leave empty to search FieldFix gaps in all projects
+        district:
+          title: District
+          type: string
+          required: false
+          description: District to filter by. Leave empty for all districts
+        overdueOnly:
+          title: Overdue only
+          type: boolean
+          required: false
+          description: True to return only gaps past their due date
+        includeClosed:
+          title: Include closed
+          type: boolean
+          required: false
+          description: True to also return closed gaps (with closing date). Use for reports and history.
+
+    - key: add-gap-update
+      name: Add gap update
+      function: addGapUpdate
+      actionVerb: UPDATE
+      description: |
+        Add a progress update as a comment on an existing facility gap issue.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key, for example FF-12
+        update:
+          title: Update
+          type: string
+          required: true
+          description: Progress note to add
+
+    - key: publish-visit-report
+      name: Publish visit report
+      function: publishVisitReport
+      actionVerb: CREATE
+      description: |
+        Publish a district visit report as a new Confluence page. Call only after
+        the user has approved the draft. The body may use simple markdown:
+        lines starting with "# " or "## " for headings and "- " for bullets.
+      inputs:
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: true
+          description: Key of the Confluence space for reports
+        title:
+          title: Page title
+          type: string
+          required: true
+          description: Report title, for example Sitapur FRU Visit Report - Dec 2026
+        reportBody:
+          title: Report body
+          type: string
+          required: true
+          description: Full report text in simple markdown
+
+    - key: facility-history
+      name: Facility gap history
+      function: facilityHistory
+      actionVerb: GET
+      description: |
+        Get every gap ever logged for one facility, including closed ones, and
+        which gap categories have repeated across visits. Use it before a visit
+        and when the user asks about recurring or chronic problems.
+      inputs:
+        facility:
+          title: Facility
+          type: string
+          required: true
+          description: Facility name, for example CHC Mahmudabad
+
+  jira:issuePanel:
+    - key: fieldfix-panel
+      resource: panel
+      resolver:
+        function: panel-resolver
+      render: native
+      title: FieldFix gap card
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:dashboardGadget:
+    - key: fieldfix-scorecard
+      title: FieldFix district scorecard
+      description: Open, critical, overdue and repeat facility gaps by district, with closure rates.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: gadget
+      resolver:
+        function: panel-resolver
+      render: native
+
+  scheduledTrigger:
+    - key: fieldfix-daily-escalation
+      function: escalateOverdue
+      interval: day
+
+  function:
+    - key: facilityHistory
+      handler: index.facilityHistory
+    - key: escalateOverdue
+      handler: index.escalateOverdue
+    - key: logFacilityGap
+      handler: index.logFacilityGap
+    - key: listOpenGaps
+      handler: index.listOpenGaps
+    - key: addGapUpdate
+      handler: index.addGapUpdate
+    - key: publishVisitReport
+      handler: index.publishVisitReport
+    - key: panel-resolver
+      handler: index.panelHandler
+
+resources:
+  - key: panel
+    path: src/frontend/index.jsx
+  - key: gadget
+    path: src/frontend/gadget.jsx
+  - key: agent-prompts
+    path: prompts
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/07aa3bc4-c499-49b4-86d9-3f2fe5dc3f83
